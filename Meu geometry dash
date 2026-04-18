@@ -1,0 +1,408 @@
+```html
+<!DOCTYPE html>
+<html lang="pt-pt">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#000000">
+    <title>Geometry Dash - Friends Edition</title>
+    
+    <!-- Configurações para instalação como App (PWA) -->
+    <link rel="manifest" href="data:application/manifest+json,{'name':'Geometry Dash Friends','short_name':'GDash','start_url':'.','display':'standalone','orientation':'landscape','background_color':'#000000','theme_color':'#23e223'}">
+
+    <style>
+        /* Reset e Base */
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            background: #000; 
+            font-family: 'Arial Black', sans-serif; 
+            user-select: none; 
+            -webkit-tap-highlight-color: transparent;
+        }
+        
+        canvas { display: block; touch-action: none; }
+
+        /* Interface do Menu */
+        .overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            display: flex; flex-direction: column; justify-content: center;
+            align-items: center; background: rgba(0, 0, 0, 0.85);
+            color: white; z-index: 100;
+            text-align: center;
+        }
+
+        h1 { 
+            font-size: clamp(24px, 8vw, 48px); 
+            margin-bottom: 20px; 
+            text-shadow: 4px 4px #000; 
+            color: #23e223; 
+            letter-spacing: 2px;
+        }
+
+        /* Seleção de Modos */
+        .mode-selector { display: flex; gap: 10px; margin-bottom: 30px; }
+
+        .mode-btn {
+            padding: 12px 20px; background: #222; border: 3px solid #444;
+            border-radius: 12px; cursor: pointer; color: #aaa; 
+            font-weight: bold; font-size: clamp(12px, 3vw, 16px);
+            transition: 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .mode-btn.active {
+            border-color: #00ffff; color: #fff; background: #333;
+            box-shadow: 0 0 15px rgba(0, 255, 255, 0.5);
+            transform: scale(1.05);
+        }
+
+        /* Botão Jogar */
+        .btn-play {
+            padding: 18px 60px; font-size: clamp(20px, 5vw, 32px); 
+            background: #23e223; border: none; border-radius: 15px; 
+            cursor: pointer; box-shadow: 0 8px 0 #158a15; color: #fff; 
+            text-shadow: 2px 2px #000; transition: all 0.1s;
+        }
+
+        .btn-play:active { transform: translateY(4px); box-shadow: 0 4px 0 #158a15; }
+
+        /* HUD durante o jogo */
+        #game-ui {
+            position: absolute; top: 15px; left: 0; width: 100%;
+            text-align: center; color: white; pointer-events: none; z-index: 50;
+        }
+
+        .progress-container {
+            width: 50%; height: 10px; background: rgba(255,255,255,0.2);
+            margin: 0 auto; border: 1px solid #fff; border-radius: 5px; overflow: hidden;
+        }
+
+        #progress-fill { width: 0%; height: 100%; background: #23e223; transition: width 0.1s; }
+
+        .info-text { margin-top: 5px; font-size: 18px; font-weight: bold; text-shadow: 2px 2px #000; }
+
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <!-- Interface do Jogo (Progresso) -->
+    <div id="game-ui" class="hidden">
+        <div class="progress-container">
+            <div id="progress-fill"></div>
+        </div>
+        <div class="info-text"><span id="percent-text">0</span>%</div>
+    </div>
+
+    <!-- Menu Principal -->
+    <div id="main-menu" class="overlay">
+        <h1>GEOMETRY DASH</h1>
+        
+        <div class="mode-selector">
+            <div class="mode-btn active" id="mode-classic">NORMAL</div>
+            <div class="mode-btn" id="mode-challenge">INVERSÃO</div>
+        </div>
+
+        <button class="btn-play" id="start-button">JOGAR</button>
+        <p id="high-score-text" style="margin-top: 20px; font-size: 18px;">MELHOR RECORDE: 0%</p>
+        <p style="margin-top: 15px; font-size: 12px; color: #888;">TOQUE EM QUALQUER LUGAR PARA SALTAR</p>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        /**
+         * CONFIGURAÇÕES E ESTADO GLOBAL
+         */
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        let gameState = 'MENU';
+        let gameMode = 'CLASSIC'; // 'CLASSIC' ou 'CHALLENGE'
+        let bestScore = 0;
+        let cameraX = 0;
+        
+        const gameScale = 0.75;  // Zoom afastado para melhor visão
+        const groundY = 650;    // Posição vertical do chão
+        const ceilingY = 150;   // Posição vertical do teto (Inversão)
+        let gameSpeed = 14;     // Velocidade de deslocamento
+
+        const player = {
+            x: 150, y: 0, vy: 0, w: 50, h: 50,
+            rotation: 0, onSurface: false, gravity: 1.45,
+            jumpForce: 21, inverted: false
+        };
+
+        let obstacles = [];
+        const levelLength = 75000; // Comprimento total do nível
+
+        /**
+         * LÓGICA DO MENU
+         */
+        document.getElementById('mode-classic').onclick = (e) => {
+            e.stopPropagation();
+            gameMode = 'CLASSIC';
+            document.getElementById('mode-classic').classList.add('active');
+            document.getElementById('mode-challenge').classList.remove('active');
+        };
+
+        document.getElementById('mode-challenge').onclick = (e) => {
+            e.stopPropagation();
+            gameMode = 'CHALLENGE';
+            document.getElementById('mode-challenge').classList.add('active');
+            document.getElementById('mode-classic').classList.remove('active');
+        };
+
+        document.getElementById('start-button').onclick = (e) => {
+            e.stopPropagation();
+            startGame();
+        };
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        /**
+         * GERAÇÃO DO NÍVEL
+         */
+        function createLevel() {
+            obstacles = [];
+            let lastX = 1500;
+            for(let i=0; i<250; i++) {
+                // Aleatoriedade nos tipos de obstáculos
+                let type = Math.random() > 0.8 ? 'block' : (Math.random() > 0.4 ? 'triple' : 'spike');
+                let spacing = 550 + Math.random() * 500;
+                lastX += spacing;
+                
+                // No modo Inversão, todos os obstáculos são invertidos
+                obstacles.push({ x: lastX, type: type, isInverted: (gameMode === 'CHALLENGE') });
+            }
+        }
+
+        /**
+         * RENDERIZAÇÃO
+         */
+        function drawBackground() {
+            ctx.fillStyle = '#0a0a1a';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Grelha de fundo
+            ctx.save();
+            ctx.scale(gameScale, gameScale);
+            ctx.translate(-(cameraX % 100), 0);
+            ctx.strokeStyle = 'rgba(0, 255, 255, 0.08)';
+            ctx.lineWidth = 2;
+            for(let x=0; x < (canvas.width/gameScale) + 100; x += 100) {
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height/gameScale); ctx.stroke();
+            }
+            ctx.restore();
+
+            // Chão e Teto Neon
+            ctx.save();
+            ctx.scale(gameScale, gameScale);
+            
+            // Desenho do Chão
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, groundY, canvas.width/gameScale, canvas.height/gameScale);
+            ctx.fillStyle = '#00ffff';
+            ctx.shadowBlur = 15; ctx.shadowColor = '#00ffff';
+            ctx.fillRect(0, groundY, canvas.width/gameScale, 4);
+
+            // Desenho do Teto (Sempre visível para guiar)
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, canvas.width/gameScale, ceilingY);
+            ctx.fillStyle = '#ff00ff';
+            ctx.shadowColor = '#ff00ff';
+            ctx.fillRect(0, ceilingY - 4, canvas.width/gameScale, 4);
+            
+            ctx.restore();
+        }
+
+        function drawWorld() {
+            ctx.save();
+            ctx.scale(gameScale, gameScale);
+            ctx.translate(-cameraX, 0);
+
+            // Desenho de Obstáculos
+            obstacles.forEach(obs => {
+                if (obs.x < cameraX - 200 || obs.x > cameraX + (canvas.width/gameScale) + 200) return;
+
+                ctx.fillStyle = '#ff3333';
+                ctx.strokeStyle = '#fff';
+                ctx.lineWidth = 3;
+
+                const base = obs.isInverted ? ceilingY : groundY;
+                const dir = obs.isInverted ? 1 : -1;
+
+                if (obs.type === 'spike') {
+                    ctx.beginPath();
+                    ctx.moveTo(obs.x, base);
+                    ctx.lineTo(obs.x + 30, base + (65 * dir));
+                    ctx.lineTo(obs.x + 60, base);
+                    ctx.fill(); ctx.stroke();
+                } else if (obs.type === 'triple') {
+                    for(let j=0; j<3; j++){
+                        let ox = obs.x + (j * 42);
+                        ctx.beginPath();
+                        ctx.moveTo(ox, base);
+                        ctx.lineTo(ox + 21, base + (60 * dir));
+                        ctx.lineTo(ox + 42, base);
+                        ctx.fill(); ctx.stroke();
+                    }
+                } else if (obs.type === 'block') {
+                    const blockY = obs.isInverted ? ceilingY : groundY - 60;
+                    ctx.fillRect(obs.x, blockY, 60, 60);
+                    ctx.strokeRect(obs.x, blockY, 60, 60);
+                }
+            });
+
+            // Desenho do Jogador (Cubo)
+            ctx.save();
+            ctx.translate(player.x + player.w/2, player.y + player.h/2);
+            ctx.rotate(player.rotation * Math.PI / 180);
+            
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(-player.w/2, -player.h/2, player.w, player.h);
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(-player.w/2, -player.h/2, player.w, player.h);
+            
+            ctx.fillStyle = player.inverted ? '#ff00ff' : '#00ff66';
+            ctx.fillRect(-player.w/4, -player.h/4, player.w/2, player.h/2);
+            ctx.restore();
+
+            ctx.restore();
+        }
+
+        /**
+         * LÓGICA DE ATUALIZAÇÃO E FÍSICA
+         */
+        function update() {
+            if (gameState !== 'PLAYING') return;
+
+            player.x += gameSpeed;
+            cameraX = player.x - 280;
+
+            const curG = player.inverted ? -player.gravity : player.gravity;
+            player.vy += curG;
+            player.y += player.vy;
+
+            // Colisões com Superfícies
+            if (!player.inverted) {
+                if (player.y >= groundY - player.h) {
+                    player.y = groundY - player.h;
+                    player.vy = 0; player.onSurface = true;
+                    player.rotation = Math.round(player.rotation / 90) * 90;
+                } else {
+                    player.onSurface = false; player.rotation += 10;
+                }
+            } else {
+                if (player.y <= ceilingY) {
+                    player.y = ceilingY;
+                    player.vy = 0; player.onSurface = true;
+                    player.rotation = Math.round(player.rotation / 90) * 90;
+                } else {
+                    player.onSurface = false; player.rotation -= 10;
+                }
+            }
+
+            // Atualização de HUD
+            let prog = Math.min(100, Math.floor((player.x / levelLength) * 100));
+            document.getElementById('progress-fill').style.width = prog + '%';
+            document.getElementById('percent-text').innerText = prog;
+
+            // Verificação de Colisões
+            obstacles.forEach(obs => {
+                const pW = player.w - 14; // Margem de erro (hitbox menor)
+                if(player.x + pW > obs.x && player.x + 14 < obs.x + (obs.type === 'triple' ? 126 : 60)) {
+                    
+                    if (!obs.isInverted && player.y + player.h > groundY - 15) gameOver();
+                    else if (obs.isInverted && player.y < ceilingY + 15) gameOver();
+                    
+                    if(obs.type === 'block') {
+                        const blockY = obs.isInverted ? ceilingY : groundY - 60;
+                        if(player.y + player.h > blockY && player.y < blockY + 60) gameOver();
+                    }
+                }
+            });
+
+            if (prog >= 100) victory();
+        }
+
+        /**
+         * CONTROLO DE JOGO
+         */
+        function startGame() {
+            gameState = 'PLAYING';
+            player.x = 200;
+            player.rotation = 0;
+            cameraX = 0;
+            
+            if (gameMode === 'CHALLENGE') {
+                player.inverted = true;
+                player.y = ceilingY;
+            } else {
+                player.inverted = false;
+                player.y = groundY - player.h;
+            }
+            
+            player.vy = 0;
+            createLevel();
+            document.getElementById('main-menu').classList.add('hidden');
+            document.getElementById('game-ui').classList.remove('hidden');
+        }
+
+        function gameOver() {
+            gameState = 'MENU';
+            let prog = Math.floor((player.x / levelLength) * 100);
+            if(prog > bestScore) bestScore = prog;
+            document.getElementById('high-score-text').innerText = `MELHOR RECORDE: ${bestScore}%`;
+            document.getElementById('main-menu').classList.remove('hidden');
+            document.getElementById('game-ui').classList.add('hidden');
+        }
+
+        function victory() {
+            alert("PARABÉNS! CHEGASTE AO FIM!");
+            gameOver();
+        }
+
+        function loop() {
+            drawBackground();
+            drawWorld();
+            update();
+            requestAnimationFrame(loop);
+        }
+
+        const handleJump = () => {
+            if (gameState === 'PLAYING' && player.onSurface) {
+                // Impulso baseado na gravidade atual
+                player.vy = player.inverted ? player.jumpForce : -player.jumpForce;
+                player.onSurface = false;
+            }
+        };
+
+        // Eventos de Entrada (Desktop e Mobile)
+        window.addEventListener('mousedown', handleJump);
+        window.addEventListener('touchstart', (e) => { 
+            if(gameState === 'PLAYING') {
+                e.preventDefault(); // Impede scroll durante o jogo
+                handleJump();
+            }
+        }, { passive: false });
+        window.addEventListener('keydown', (e) => { 
+            if(e.code === 'Space' || e.code === 'ArrowUp') handleJump(); 
+        });
+
+        // Início do ciclo de jogo
+        loop();
+    </script>
+</body>
+</html>
+
+```
